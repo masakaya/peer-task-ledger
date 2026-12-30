@@ -58,6 +58,36 @@ record, not a remote control.
 - **Size and schema limits.** Entries are size-capped and schema-checked
   before storage, so sync cannot be used to bloat or crash peers.
 
+## If a key leaks
+
+Pairing exchanges public keys; the private key never leaves the node.
+But if a node's private key leaks, the holder can impersonate that node
+until revocation reaches every peer: issue validly signed task requests
+(within the paired scope), read synced ledger history shared with that
+node, and inject entries attributed to it. Signature checks cannot
+distinguish the real node from the key holder.
+
+Mitigations, in order of importance:
+
+- **Scopes and approval gates bound the damage.** A leaked key can only
+  request what pairing allowed, and costly or irreversible actions
+  still need the receiving operator's approval. This is why scopes must
+  be minimal by default.
+- **Separate identity from session keys.** The long-term identity key
+  signs short-lived delegation certificates for day-to-day session keys.
+  A leaked session key expires on its own; the identity key can stay
+  offline or passphrase-protected.
+- **Key storage hygiene.** Private keys are stored with owner-only file
+  permissions, optionally passphrase-encrypted or in the OS keychain,
+  and never committed to a repository (see `.gitignore`).
+- **Fast revocation.** Revocation entries sync with priority; peers
+  reject new entries from a revoked key and stop its pending tasks.
+  The exposure window is the time until revocation propagates, so
+  budgets and rate limits must assume that window exists.
+- **Anomaly signals.** Sudden request volume, new task types, or
+  requests outside usual hours from a peer are surfaced to the operator
+  rather than silently accepted.
+
 ## Non-goals
 
 - Making closed vendor apps display ledger state.
