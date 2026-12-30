@@ -1,0 +1,8 @@
+# local node state (keys, ledger DB) must never be committed
+*.key
+*.pem
+*.db
+*.db-journal
+*.db-wal
+node-data/
+.env
