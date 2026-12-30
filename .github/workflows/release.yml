@@ -1,0 +1,169 @@
+# Releases are driven by release-please:
+#
+# 1. Every push to main updates (or opens) a "chore: release X.Y.Z" PR that
+#    bumps Cargo.toml / Cargo.lock and CHANGELOG.md from the Conventional
+#    Commit messages since the last release.
+# 2. Merging that PR makes release-please tag vX.Y.Z and publish a GitHub
+#    Release whose notes are that CHANGELOG section.
+# 3. The jobs below then build `ptl` for each platform from the tag, attach
+#    `peer-task-ledger-<target>.tar.gz|.zip` plus a `.sha256` file per
+#    archive, and record signed SLSA build provenance for every archive
+#    (check with `gh attestation verify` or scripts/verify-release.sh).
+#
+# Tags pushed with GITHUB_TOKEN do not trigger other workflows, which is
+# why building happens here instead of in an `on: push: tags` workflow.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Rebuild and re-upload assets for an existing tag (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-please:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+    steps:
+      - uses: googleapis/release-please-action@v4
+        id: rp
+        with:
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  plan:
+    needs: release-please
+    # `always()` so a manual dispatch (release-please skipped) still runs.
+    if: >-
+      always() &&
+      (needs.release-please.outputs.release_created == 'true' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        env:
+          RP_TAG: ${{ needs.release-please.outputs.tag_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${RP_TAG:-$INPUT_TAG}"
+          case "$tag" in
+            v[0-9]*.[0-9]*.[0-9]*) ;;
+            *) echo "not a release tag: '$tag'" >&2; exit 1 ;;
+          esac
+          echo "tag=$tag" >>"$GITHUB_OUTPUT"
+
+  build:
+    needs: plan
+    if: always() && needs.plan.result == 'success'
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Oldest available Ubuntu runners, so the binaries need only an
+          # old glibc. install.sh falls back to a source build if the
+          # binary does not run on the user's system.
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-22.04 }
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
+          - { target: x86_64-apple-darwin, os: macos-13 }
+          - { target: aarch64-apple-darwin, os: macos-14 }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write # upload release assets
+      id-token: write # sign the provenance attestation (Sigstore)
+      attestations: write
+    env:
+      TAG: ${{ needs.plan.outputs.tag }}
+      TARGET: ${{ matrix.target }}
+      APP: peer-task-ledger
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Build exactly the tagged commit; build.rs embeds its hash in
+          # `ptl --version` (and the checkout is clean, so no `-dirty`).
+          ref: ${{ needs.plan.outputs.tag }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Build
+        shell: bash
+        run: |
+          rustc -Vv
+          # Strip runner-specific paths from the binary so a local rebuild
+          # (scripts/verify-release.sh --rebuild) can match it.
+          RUSTFLAGS="--remap-path-prefix=$PWD=/build --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo"
+          export RUSTFLAGS
+          cargo build --locked --profile dist --target "$TARGET"
+
+      - name: Smoke test
+        shell: bash
+        run: |
+          bin="target/$TARGET/dist/ptl"
+          [ -f "$bin.exe" ] && bin="$bin.exe"
+          "$bin" --version | tee version.txt
+          # The embedded commit must be the tagged commit.
+          grep -qx "commit: $(git rev-parse HEAD)" version.txt
+
+      - name: Package (unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          dir="$APP-$TARGET"
+          mkdir "$dir"
+          cp "target/$TARGET/dist/ptl" README.md LICENSE "$dir/"
+          # Deterministic archive: fixed order, owner and mtime (the tag's
+          # commit time).
+          mtime="$(git log -1 --format=%ct)"
+          if tar --version 2>/dev/null | grep -q GNU; then
+            tar --sort=name --owner=0 --group=0 --numeric-owner --mtime="@$mtime" -cf - "$dir" | gzip -n >"$dir.tar.gz"
+          else
+            touch -t "$(date -r "$mtime" +%Y%m%d%H%M.%S)" "$dir" "$dir"/*
+            tar --uid 0 --gid 0 -cf - "$dir" | gzip -n >"$dir.tar.gz"
+          fi
+          shasum -a 256 "$dir.tar.gz" >"$dir.tar.gz.sha256"
+          cat "$dir.tar.gz.sha256"
+          echo "ASSET=$dir.tar.gz" >>"$GITHUB_ENV"
+
+      - name: Package (windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $dir = "$env:APP-$env:TARGET"
+          New-Item -ItemType Directory $dir | Out-Null
+          Copy-Item "target/$env:TARGET/dist/ptl.exe", README.md, LICENSE $dir
+          Compress-Archive -Path $dir -DestinationPath "$dir.zip"
+          $hash = (Get-FileHash -Algorithm SHA256 "$dir.zip").Hash.ToLower()
+          "$hash  $dir.zip" | Out-File -Encoding ascii -NoNewline "$dir.zip.sha256"
+          Get-Content "$dir.zip.sha256"
+          "ASSET=$dir.zip" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: ${{ env.ASSET }}
+
+      - name: Upload to the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"

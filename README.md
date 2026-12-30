@@ -77,8 +77,9 @@ state (CLI / MCP). The P2P sync is just the transport.
 - Pairing: invite ticket (QR or short code) with mutual explicit approval
 - CLI: clap, with `--json` output
 - MCP: official Rust SDK (rmcp) over stdio
-- Distribution: cargo-dist (GitHub Releases binaries, Homebrew,
-  `cargo install`)
+- Distribution: GitHub Releases binaries (cargo-dist-style archives with
+  SHA-256 files and SLSA build provenance), `install.sh`, `cargo install`.
+  Homebrew is planned.
 
 ## Status
 
@@ -115,13 +116,44 @@ sync over iroh) are implemented:
 Every command takes `--data-dir` (or `PTL_DATA_DIR`) and `--json`.
 MCP, scopes, revocation, budgets and rate limits are not implemented yet.
 
+### Install
+
+`install.sh` downloads the prebuilt `ptl` for Linux/macOS (x86_64,
+aarch64) from GitHub Releases, checks its SHA-256, and installs it to
+`~/.local/bin`. On a checksum mismatch it stops and installs nothing. If no
+prebuilt binary is usable (other platform, no release, no network, binary
+does not run) it builds from source with Cargo instead.
+
+```sh
+./install.sh --version v0.1.0          # a specific release (default: latest)
+./install.sh --install-dir ~/bin       # or PTL_INSTALL_DIR
+./install.sh --from-source             # always build with Cargo
+./install.sh --verify-attestation      # also require `gh attestation verify`
+```
+
+Windows: download `peer-task-ledger-x86_64-pc-windows-msvc.zip` from the
+Releases page. `ptl --version` shows the exact commit the binary was built
+from. To check a release end to end (checksum, signed build provenance,
+embedded commit, optionally a local rebuild):
+`scripts/verify-release.sh [--rebuild] v0.1.0`.
+
+### Releases
+
+Versions and release notes come from commit messages, so commits on `main`
+(PR titles, with squash merge) follow
+[Conventional Commits](https://www.conventionalcommits.org/) — `feat:`,
+`fix:`, `docs:`, `chore:` …; CI checks PR titles. release-please keeps a
+"chore: release X.Y.Z" PR open; merging it tags the release, publishes the
+notes from `CHANGELOG.md`, and `.github/workflows/release.yml` attaches
+the binaries, `.sha256` files and provenance attestations.
+
 ### Sync between machines (iroh)
 
 On each machine (the example uses `moka` and `kuro`):
 
 ```sh
-./install.sh                    # builds with Cargo, installs to ~/.local/bin
-                                # (binary releases are planned)
+curl -fsSL https://raw.githubusercontent.com/masakaya/peer-task-ledger/main/install.sh | sh
+                                # or ./install.sh from a checkout
 ptl init
 ptl serve                       # leave running; prints `ticket: ptl1:...`
 ```

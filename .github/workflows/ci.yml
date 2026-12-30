@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo test --locked
+        env:
+          # GitHub runners allow UDP: the iroh tests must really run here.
+          PTL_REQUIRE_UDP: "1"
+
+  install-sh:
+    name: install.sh (from source)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sh -n install.sh
+      - run: ./install.sh --from-source --install-dir "$RUNNER_TEMP/bin"
+      - run: '"$RUNNER_TEMP/bin/ptl" --version'
+      # Checksum OK -> installs; tampered -> refused, nothing installed;
+      # no checksum -> source-build fallback.
+      - run: sh scripts/test-install.sh --with-source
+
+  install-sh-macos:
+    name: install.sh (checksum path, macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sh scripts/test-install.sh
+
+  # Release notes are generated from commit messages, so PR titles (which
+  # become squash-merge commit messages) must follow Conventional Commits.
+  pr-title:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    steps:
+      - uses: amannn/action-semantic-pull-request@v5
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          types: |
+            feat
+            fix
+            perf
+            security
+            revert
+            docs
+            refactor
+            test
+            build
+            ci
+            chore

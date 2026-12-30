@@ -9,3 +9,6 @@ node-data/
 
 # build output
 /target
+
+# local scratch space (TMPDIR for builds/downloads; /tmp is small)
+/.tmp/
