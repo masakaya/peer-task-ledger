@@ -108,6 +108,50 @@ fn ask_requires_paired_peer_and_init_does_not_overwrite() {
     assert!(v["error"].as_str().unwrap().contains("not a paired peer"), "{v}");
 }
 
+fn ptl_stdout(args: &[&str]) -> String {
+    let out = Command::new(env!("CARGO_BIN_EXE_ptl")).args(args).output().expect("run ptl");
+    assert!(out.status.success(), "ptl {args:?} failed");
+    String::from_utf8(out.stdout).expect("utf-8")
+}
+
+#[test]
+fn version_shows_package_version_and_commit() {
+    let version = env!("CARGO_PKG_VERSION");
+    // Commit as embedded by build.rs (full hash, `-dirty`, or `unknown`).
+    let commit = env!("PTL_GIT_COMMIT");
+    let (hash, dirty) = match commit.strip_suffix("-dirty") {
+        Some(h) => (h, "-dirty"),
+        None => (commit, ""),
+    };
+    assert!(
+        hash == "unknown" || (hash.len() >= 7 && hash.chars().all(|c| c.is_ascii_hexdigit())),
+        "unexpected commit {commit:?}"
+    );
+    let short: String = hash.chars().take(12).collect();
+
+    // -V: one line, "ptl <version> (<short-commit>)".
+    assert_eq!(ptl_stdout(&["-V"]).trim_end(), format!("ptl {version} ({short}{dirty})"));
+
+    // --version: same first line, then the full commit and target triple.
+    let long = ptl_stdout(&["--version"]);
+    let lines: Vec<&str> = long.lines().collect();
+    assert_eq!(lines[0], format!("ptl {version} ({short}{dirty})"), "{long}");
+    assert_eq!(lines[1], format!("commit: {commit}"), "{long}");
+    assert!(lines[2].starts_with("target: ") && lines[2].len() > "target: ".len(), "{long}");
+
+    // When built from a git checkout (and not overridden), the hash is HEAD.
+    if option_env!("PTL_BUILD_COMMIT").is_none() {
+        if let Ok(out) = Command::new("git")
+            .args(["-C", env!("CARGO_MANIFEST_DIR"), "rev-parse", "HEAD"])
+            .output()
+        {
+            if out.status.success() {
+                assert_eq!(hash, String::from_utf8_lossy(&out.stdout).trim());
+            }
+        }
+    }
+}
+
 #[test]
 fn unpaired_source_is_skipped() {
     let tmp = TempDir::new("cli3");

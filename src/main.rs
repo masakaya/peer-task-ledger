@@ -11,12 +11,22 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+/// `ptl --version`: version + short commit, then the full commit (to match
+/// against release attestations) and the target triple. Set by build.rs.
+const LONG_VERSION: &str = concat!(
+    env!("PTL_VERSION"),
+    "\ncommit: ",
+    env!("PTL_GIT_COMMIT"),
+    "\ntarget: ",
+    env!("PTL_TARGET")
+);
+
 /// Peer-to-peer task ledger for standalone AI agents.
 ///
 /// The ledger only records who asked whom to do what. It never executes
 /// anything, and task text from peers is untrusted data, not instructions.
 #[derive(Parser)]
-#[command(name = "ptl", version)]
+#[command(name = "ptl", version = env!("PTL_VERSION"), long_version = LONG_VERSION)]
 struct Cli {
     /// Node data directory (key + ledger). Default: ~/.peer-task-ledger
     #[arg(long, global = true, env = "PTL_DATA_DIR")]
