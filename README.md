@@ -82,7 +82,76 @@ state (CLI / MCP). The P2P sync is just the transport.
 
 ## Status
 
-Design phase. Not yet usable.
+Early dogfooding. The first slice works on a single machine:
+
+- `ptl init / id` — Ed25519 identity (node ID = public key). The key is
+  stored in `<data-dir>/node.key` with mode 0600 (data dir 0700); a key
+  file readable by group/others is refused.
+- `ptl pair <node-id> [--name N]` / `ptl peers` — explicit allowlist.
+  Entries from unpaired authors are never imported.
+- `ptl ask <peer> "<title>" [--ttl 7d]` — records a request in your own
+  log. Nothing is executed, on either side.
+- `ptl ack <task>` / `ptl done <task>` — only the assignee can change a
+  task's state (task IDs accept a unique prefix).
+- `ptl ls [--to-me] [--from-me]` — task view plus "last synced".
+  Peer-supplied text is shown under `untrusted` in `--json` output and
+  stripped of control characters in table output.
+- `ptl sync --from-dir <other-node-dir>` — pulls only the missing suffix
+  of each paired author's log, verifying signature, BLAKE3 hash chain,
+  sequence continuity and nonce uniqueness. Re-imports are idempotent;
+  forks, gaps, tampered and replayed entries are rejected.
+
+Every command takes `--data-dir` (or `PTL_DATA_DIR`) and `--json`.
+Network transport (iroh), MCP, scopes, revocation, budgets and rate
+limits are not implemented yet.
+
+### Dogfooding: two nodes on one machine
+
+```sh
+cargo build
+PTL=./target/debug/ptl
+A=/tmp/ptl-dogfood/alice; B=/tmp/ptl-dogfood/bob
+
+$PTL --data-dir $A init
+$PTL --data-dir $B init
+
+# Pair explicitly on both sides (each side adds the other's node ID).
+$PTL --data-dir $A pair "$($PTL --data-dir $B id)" --name bob
+$PTL --data-dir $B pair "$($PTL --data-dir $A id)" --name alice
+
+$PTL --data-dir $A ask bob "Review the dogfood notes"   # prints the task ID
+$PTL --data-dir $B sync --from-dir $A                  # bob pulls alice's log
+$PTL --data-dir $B ack <task-id-prefix>
+$PTL --data-dir $A sync --from-dir $B
+$PTL --data-dir $B done <task-id-prefix>
+$PTL --data-dir $A sync --from-dir $B
+
+$PTL --data-dir $A ls
+$PTL --data-dir $B ls        # same task, same state
+```
+
+`scripts/dogfood.sh [base-dir]` runs the same flow and checks that both
+nodes' `ls --json` agree. `cargo test` covers the same scenario plus
+rejection of unpaired, tampered, forked and replayed entries.
+
+### Layout
+
+- `src/identity.rs` — keys, signing, key-file permissions
+- `src/entry.rs` — signed entry format and schema/size checks
+- `src/store.rs` — SQLite append-only log (UPDATE/DELETE blocked by
+  triggers), peers, sync bookkeeping
+- `src/ledger.rs` — deterministic task view; `ask` / `ack` / `done`
+- `src/sync.rs` — transport-independent diff sync (`LogSource` trait);
+  `DirSource` reads another node's `ledger.db` read-only. A future iroh
+  transport implements `LogSource`.
+
+Entry format: `{ "body": "<signed JSON text>", "sig": "<hex>" }`. The
+body carries `schema_version, author, seq, prev_hash, kind, task_id,
+from, to, state, title?, nonce, created_at, expires_at`; `from` / `to`
+are always the task's requester and assignee. The body is stored and
+forwarded byte-for-byte, so unknown fields are preserved. `task_id` is
+derived from the requester's key and nonce, so a peer cannot mint a task
+that collides with someone else's.
 
 ## License
 

@@ -6,3 +6,6 @@
 *.db-wal
 node-data/
 .env
+
+# build output
+/target
