@@ -34,6 +34,15 @@ impl Identity {
         hex_encode(self.key.verifying_key().as_bytes())
     }
 
+    /// The same Ed25519 key authenticates this node on the iroh transport,
+    /// so the iroh endpoint ID *is* the node ID. Ledger signatures are
+    /// domain-separated (`SIG_DOMAIN`) from the TLS 1.3 / relay-handshake
+    /// signatures iroh makes, so neither can be replayed as the other.
+    /// Crate-private: the secret never leaves the process.
+    pub(crate) fn transport_secret(&self) -> [u8; 32] {
+        self.key.to_bytes()
+    }
+
     pub fn sign(&self, body: &[u8]) -> String {
         let sig: Signature = self.key.sign(&signing_message(body));
         hex_encode(&sig.to_bytes())

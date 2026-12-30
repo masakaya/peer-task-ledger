@@ -58,6 +58,28 @@ record, not a remote control.
 - **Size and schema limits.** Entries are size-capped and schema-checked
   before storage, so sync cannot be used to bloat or crash peers.
 
+## Transport (iroh)
+
+- `ptl serve` accepts a connection only if the remote's node ID, proven
+  by the QUIC/TLS handshake, is on the local allowlist. Unpaired nodes
+  are disconnected before any request is read. It serves only this
+  node's own log, never third parties' logs it has imported.
+- Whatever a serving peer returns goes through the same verification as
+  any other sync source; a paired peer is still an untrusted source.
+- Tickets are addressing hints, not credentials. They reveal the node ID
+  and IP addresses, so share them only with intended peers.
+- Relays (default: iroh's public relays) forward end-to-end encrypted
+  packets and learn which node IDs talk and when. They hold no ledger
+  and can be replaced by a self-hosted relay or disabled (`--relay off`).
+  No addresses are published to DNS/pkarr or any DHT.
+- The node key is shared between ledger signatures and iroh's TLS. All
+  uses are domain-separated (ledger signatures are prefixed with
+  `peer-task-ledger/entry/v1\0`), so a transport signature can never be
+  replayed as a ledger entry or the other way round. A leaked key
+  therefore also allows impersonating the node on the transport.
+- `serve` caps concurrent connections, requests per connection, and
+  request/response sizes.
+
 ## If a key leaks
 
 Pairing exchanges public keys; the private key never leaves the node.

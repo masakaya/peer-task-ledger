@@ -383,6 +383,34 @@ fn ledger_is_append_only_in_sqlite() {
     assert!(a.store.conn().execute("UPDATE entries SET state = 'done'", []).is_err());
 }
 
+#[test]
+fn slice1_data_dir_is_migrated_additively() {
+    // A peers table as created by ptl 0.1.0 (no `ticket` column).
+    let tmp = common::TempDir::new("migrate");
+    let dir = tmp.0.join("old");
+    let id = Identity::init(&dir).unwrap();
+    let other = Identity::generate().unwrap().node_id();
+    {
+        let c = rusqlite::Connection::open(dir.join("ledger.db")).unwrap();
+        c.execute_batch(&format!(
+            "CREATE TABLE peers (node_id TEXT PRIMARY KEY, name TEXT UNIQUE, added_at INTEGER NOT NULL);
+             INSERT INTO peers VALUES ('{other}', 'bob', 1);"
+        ))
+        .unwrap();
+    }
+    let s = peer_task_ledger::store::Store::open(&dir).unwrap();
+    let peers = s.peers().unwrap();
+    assert_eq!(peers.len(), 1);
+    assert_eq!(peers[0].name.as_deref(), Some("bob"));
+    assert_eq!(peers[0].ticket, None);
+    s.set_peer_ticket(&other, &format!("ptl1:{other}")).unwrap();
+    drop(s);
+    // Reopening is a no-op migration.
+    let s = peer_task_ledger::store::Store::open(&dir).unwrap();
+    assert!(s.peers().unwrap()[0].ticket.is_some());
+    assert!(s.set_peer_ticket(&id.node_id(), "x").is_err(), "only paired peers get tickets");
+}
+
 #[cfg(unix)]
 #[test]
 fn key_file_is_owner_only_and_loose_perms_refused() {

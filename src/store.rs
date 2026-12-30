@@ -20,6 +20,31 @@ pub struct Peer {
     pub node_id: String,
     pub name: Option<String>,
     pub added_at: u64,
+    /// Last connection ticket received for this peer (`ptl1:...`), used by
+    /// `ptl sync --peer`. Only addressing hints; never trusted for identity.
+    pub ticket: Option<String>,
+}
+
+const PEER_COLS: &str = "node_id, name, added_at, ticket";
+
+fn peer_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Peer> {
+    Ok(Peer {
+        node_id: r.get(0)?,
+        name: r.get(1)?,
+        added_at: r.get::<_, i64>(2)? as u64,
+        ticket: r.get(3)?,
+    })
+}
+
+/// Additive schema changes for data directories created by older versions.
+fn migrate(conn: &Connection) -> Result<()> {
+    let has_ticket = conn
+        .prepare("SELECT 1 FROM pragma_table_info('peers') WHERE name = 'ticket'")?
+        .exists([])?;
+    if !has_ticket {
+        conn.execute_batch("ALTER TABLE peers ADD COLUMN ticket TEXT")?;
+    }
+    Ok(())
 }
 
 /// Result of offering one entry to the store.
@@ -77,7 +102,10 @@ impl Store {
             use std::os::unix::fs::PermissionsExt;
             let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
         }
+        // `ptl serve` reads while CLI commands write; wait instead of failing.
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self { conn })
     }
 
@@ -93,6 +121,7 @@ impl Store {
             OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
         )
         .with_context(|| format!("opening {} read-only", path.display()))?;
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         Ok(Self { conn })
     }
 
@@ -216,17 +245,23 @@ impl Store {
         Ok(())
     }
 
+    /// Remember how to reach an already paired peer.
+    pub fn set_peer_ticket(&self, node_id: &str, ticket: &str) -> Result<()> {
+        let n = self.conn.execute(
+            "UPDATE peers SET ticket = ?2 WHERE node_id = ?1",
+            params![node_id, ticket],
+        )?;
+        if n == 0 {
+            bail!("{node_id} is not a paired peer");
+        }
+        Ok(())
+    }
+
     pub fn peers(&self) -> Result<Vec<Peer>> {
         let mut st = self
             .conn
-            .prepare("SELECT node_id, name, added_at FROM peers ORDER BY added_at, node_id")?;
-        let rows = st.query_map([], |r| {
-            Ok(Peer {
-                node_id: r.get(0)?,
-                name: r.get(1)?,
-                added_at: r.get::<_, i64>(2)? as u64,
-            })
-        })?;
+            .prepare(&format!("SELECT {PEER_COLS} FROM peers ORDER BY added_at, node_id"))?;
+        let rows = st.query_map([], peer_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
@@ -242,15 +277,9 @@ impl Store {
         Ok(self
             .conn
             .query_row(
-                "SELECT node_id, name, added_at FROM peers WHERE name = ?1",
+                &format!("SELECT {PEER_COLS} FROM peers WHERE name = ?1"),
                 params![name],
-                |r| {
-                    Ok(Peer {
-                        node_id: r.get(0)?,
-                        name: r.get(1)?,
-                        added_at: r.get::<_, i64>(2)? as u64,
-                    })
-                },
+                peer_row,
             )
             .optional()?)
     }

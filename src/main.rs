@@ -3,6 +3,7 @@ use clap::{Parser, Subcommand};
 use peer_task_ledger::entry::State;
 use peer_task_ledger::identity::{self, Identity};
 use peer_task_ledger::ledger::{self, DEFAULT_TTL_SECS, Task};
+use peer_task_ledger::net::{self, IrohSource, Relay, ServeEvent, ServeOptions, Ticket};
 use peer_task_ledger::store::Store;
 use peer_task_ledger::sync::{self, DirSource};
 use peer_task_ledger::util::{now_unix, parse_duration, sanitize_for_terminal, short_id};
@@ -23,6 +24,9 @@ struct Cli {
     /// Machine-readable JSON output
     #[arg(long, global = true)]
     json: bool,
+    /// Transport diagnostics on stderr, e.g. `iroh=debug` (or RUST_LOG)
+    #[arg(long, global = true, hide = true)]
+    log: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -35,7 +39,9 @@ enum Cmd {
     Id,
     /// Allow a peer: entries are only accepted from paired node IDs
     Pair {
-        /// The peer's node ID (64 hex characters, from `ptl id` on that node)
+        /// The peer's ticket (`ptl1:...`, from `ptl ticket` on that node) or
+        /// bare node ID (64 hex characters, from `ptl id`). A ticket also
+        /// stores how to reach the peer for `ptl sync --peer`.
         node_id: String,
         /// Local nickname for the peer
         #[arg(long)]
@@ -72,17 +78,46 @@ enum Cmd {
         #[arg(long)]
         from_me: bool,
     },
-    /// Import missing entries from another node's data directory
+    /// Import missing entries from a paired peer (over iroh) or from another
+    /// node's data directory on this machine
+    #[command(group(clap::ArgGroup::new("source").required(true).args(["peer", "from_dir"])))]
     Sync {
+        /// Paired peer (name or node-ID prefix) to pull from over the network
+        #[arg(long)]
+        peer: Option<String>,
         /// The other node's data directory (same machine)
         #[arg(long)]
-        from_dir: PathBuf,
+        from_dir: Option<PathBuf>,
+        /// Relay: `default` (iroh public relays), `off`, or a relay URL
+        #[arg(long, default_value = "default", env = "PTL_RELAY")]
+        relay: String,
     },
+    /// Serve this node's own log to paired peers (runs until Ctrl-C).
+    /// Connections from node IDs that are not paired are refused.
+    Serve {
+        /// Local UDP address to listen on
+        #[arg(long, default_value_t = format!("0.0.0.0:{}", net::DEFAULT_PORT))]
+        bind: String,
+        /// Relay: `default` (iroh public relays), `off`, or a relay URL
+        #[arg(long, default_value = "default", env = "PTL_RELAY")]
+        relay: String,
+    },
+    /// Print this node's connection ticket (written by the last `ptl serve`)
+    Ticket,
 }
 
 fn main() {
     let cli = Cli::parse();
     let json = cli.json;
+    // Transport diagnostics only when asked for (e.g. RUST_LOG=iroh=debug),
+    // always on stderr so `--json` stdout stays machine-readable.
+    let filter = cli.log.clone().or_else(|| std::env::var("RUST_LOG").ok());
+    if let Some(f) = filter {
+        let _ = tracing_subscriber::fmt()
+            .with_env_filter(tracing_subscriber::EnvFilter::new(f))
+            .with_writer(std::io::stderr)
+            .try_init();
+    }
     if let Err(e) = run(cli) {
         if json {
             println!("{}", json!({ "error": format!("{e:#}") }));
@@ -123,7 +158,15 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Pair { node_id, name } => {
-            let node_id = node_id.trim().to_ascii_lowercase();
+            let ticket = if Ticket::is_ticket(&node_id) {
+                Some(node_id.parse::<Ticket>()?)
+            } else {
+                None
+            };
+            let node_id = match &ticket {
+                Some(t) => t.node_id.clone(),
+                None => node_id.trim().to_ascii_lowercase(),
+            };
             if node_id == me {
                 bail!("cannot pair with this node itself");
             }
@@ -133,10 +176,21 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
             store.add_peer(&node_id, name.as_deref())?;
+            if let Some(t) = &ticket {
+                store.set_peer_ticket(&node_id, &t.to_string())?;
+            }
             if cli.json {
-                println!("{}", json!({ "paired": node_id, "name": name }));
+                println!(
+                    "{}",
+                    json!({ "paired": node_id, "name": name, "ticket": ticket.as_ref().map(|t| t.to_string()) })
+                );
             } else {
-                println!("paired {}{}", node_id, name.map(|n| format!(" as {n}")).unwrap_or_default());
+                println!(
+                    "paired {}{}{}",
+                    node_id,
+                    name.map(|n| format!(" as {n}")).unwrap_or_default(),
+                    if ticket.is_some() { " (address saved)" } else { "" }
+                );
             }
         }
         Cmd::Peers => {
@@ -144,16 +198,67 @@ fn run(cli: Cli) -> Result<()> {
             if cli.json {
                 let v: Vec<_> = peers
                     .iter()
-                    .map(|p| json!({ "node_id": p.node_id, "name": p.name, "added_at": p.added_at }))
+                    .map(|p| {
+                        json!({ "node_id": p.node_id, "name": p.name, "added_at": p.added_at, "ticket": p.ticket })
+                    })
                     .collect();
                 println!("{}", json!({ "peers": v }));
             } else if peers.is_empty() {
                 println!("no paired peers");
             } else {
                 for p in peers {
-                    println!("{}  {}", p.node_id, p.name.unwrap_or_default());
+                    println!(
+                        "{}  {:<12}  {}",
+                        p.node_id,
+                        p.name.unwrap_or_default(),
+                        if p.ticket.is_some() { "addr saved" } else { "no addr" }
+                    );
                 }
             }
+        }
+        Cmd::Ticket => {
+            let path = net::ticket_path(&dir);
+            let text = std::fs::read_to_string(&path)
+                .map_err(|_| anyhow::anyhow!("no ticket yet: run `ptl serve` once (it writes {})", path.display()))?;
+            let t: Ticket = text.parse()?;
+            if t.node_id != me {
+                bail!("{} belongs to another node; run `ptl serve` again", path.display());
+            }
+            if cli.json {
+                println!("{}", json!({ "node_id": me, "ticket": t.to_string() }));
+            } else {
+                println!("{t}");
+            }
+        }
+        Cmd::Serve { bind, relay } => {
+            let bind: std::net::SocketAddr = bind.parse().map_err(|e| anyhow::anyhow!("--bind: {e}"))?;
+            let relay: Relay = relay.parse()?;
+            drop(store);
+            let json_out = cli.json;
+            let rt = tokio::runtime::Runtime::new()?;
+            let relay_label = relay.to_string();
+            rt.block_on(net::serve(
+                &dir,
+                &id,
+                ServeOptions { bind, relay },
+                move |ev| match ev {
+                    ServeEvent::Ready(t) => {
+                        if json_out {
+                            println!("{}", json!({ "node_id": t.node_id, "ticket": t.to_string(), "relay": relay_label }));
+                        } else {
+                            println!("serving {} (relay: {relay_label})", t.node_id);
+                            println!("ticket: {t}");
+                            println!("give the ticket to peers; they run `ptl pair <ticket> --name <you>`");
+                        }
+                    }
+                    ServeEvent::Accepted { peer } => eprintln!("accepted paired peer {}", short_id(&peer)),
+                    ServeEvent::Rejected { peer } => eprintln!("REFUSED unpaired node {}", short_id(&peer)),
+                    ServeEvent::Error(e) => eprintln!("error: {e}"),
+                },
+                async {
+                    let _ = tokio::signal::ctrl_c().await;
+                },
+            ))?;
         }
         Cmd::Ask { to, title, ttl } => {
             let ttl = if ttl.is_empty() { DEFAULT_TTL_SECS } else { parse_duration(&ttl)? };
@@ -188,13 +293,32 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Sync { from_dir } => {
-            let from_dir = std::fs::canonicalize(&from_dir).unwrap_or(from_dir);
-            if std::fs::canonicalize(&dir).ok().as_ref() == Some(&from_dir) {
-                bail!("cannot sync a node with itself");
-            }
-            let mut src = DirSource::open(&from_dir)?;
-            let r = sync::pull(&mut store, &me, &mut src, now)?;
+        Cmd::Sync { peer, from_dir, relay } => {
+            let r = if let Some(from_dir) = from_dir {
+                let from_dir = std::fs::canonicalize(&from_dir).unwrap_or(from_dir);
+                if std::fs::canonicalize(&dir).ok().as_ref() == Some(&from_dir) {
+                    bail!("cannot sync a node with itself");
+                }
+                let mut src = DirSource::open(&from_dir)?;
+                sync::pull(&mut store, &me, &mut src, now)?
+            } else {
+                let who = peer.expect("clap enforces --peer or --from-dir");
+                let p = store.resolve_peer(&who)?;
+                let ticket: Ticket = match &p.ticket {
+                    Some(t) => t.parse()?,
+                    None => bail!(
+                        "no address saved for `{who}`: get their ticket (`ptl ticket` on that node) and run `ptl pair <ticket>`"
+                    ),
+                };
+                if ticket.node_id != p.node_id {
+                    bail!("saved ticket does not match peer {}", p.node_id);
+                }
+                let relay: Relay = relay.parse()?;
+                let mut src = IrohSource::connect(&id, &ticket, &relay)?;
+                let r = sync::pull(&mut store, &me, &mut src, now);
+                src.close();
+                r?
+            };
             if cli.json {
                 println!("{}", serde_json::to_string(&r)?);
             } else {

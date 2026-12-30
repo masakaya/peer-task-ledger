@@ -5,6 +5,7 @@
 pub mod entry;
 pub mod identity;
 pub mod ledger;
+pub mod net;
 pub mod store;
 pub mod sync;
 pub mod util;

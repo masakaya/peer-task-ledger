@@ -82,13 +82,15 @@ state (CLI / MCP). The P2P sync is just the transport.
 
 ## Status
 
-Early dogfooding. The first slice works on a single machine:
+Early dogfooding. Slice 1 (single machine) and slice 2 (machine-to-machine
+sync over iroh) are implemented:
 
 - `ptl init / id` — Ed25519 identity (node ID = public key). The key is
   stored in `<data-dir>/node.key` with mode 0600 (data dir 0700); a key
   file readable by group/others is refused.
-- `ptl pair <node-id> [--name N]` / `ptl peers` — explicit allowlist.
-  Entries from unpaired authors are never imported.
+- `ptl pair <ticket|node-id> [--name N]` / `ptl peers` — explicit
+  allowlist. Entries from unpaired authors are never imported. Pairing
+  with a ticket also saves the peer's address for `sync --peer`.
 - `ptl ask <peer> "<title>" [--ttl 7d]` — records a request in your own
   log. Nothing is executed, on either side.
 - `ptl ack <task>` / `ptl done <task>` — only the assignee can change a
@@ -100,10 +102,72 @@ Early dogfooding. The first slice works on a single machine:
   of each paired author's log, verifying signature, BLAKE3 hash chain,
   sequence continuity and nonce uniqueness. Re-imports are idempotent;
   forks, gaps, tampered and replayed entries are rejected.
+- `ptl serve [--bind 0.0.0.0:41720] [--relay default|off|<url>]` — serves
+  this node's own log over iroh (QUIC) until Ctrl-C. Only connections
+  whose authenticated node ID is paired are accepted; others are closed
+  immediately (the allowlist is re-read per connection, so `ptl pair`
+  takes effect without a restart). Prints and saves this node's ticket.
+- `ptl ticket` — prints the ticket written by the last `ptl serve`.
+- `ptl sync --peer <name|node-id>` — pulls the missing suffix of that
+  peer's log over iroh, through exactly the same verification as
+  `--from-dir`.
 
 Every command takes `--data-dir` (or `PTL_DATA_DIR`) and `--json`.
-Network transport (iroh), MCP, scopes, revocation, budgets and rate
-limits are not implemented yet.
+MCP, scopes, revocation, budgets and rate limits are not implemented yet.
+
+### Sync between machines (iroh)
+
+On each machine (the example uses `moka` and `kuro`):
+
+```sh
+cargo install --path .          # or copy a built `ptl` binary
+ptl init
+ptl serve                       # leave running; prints `ticket: ptl1:...`
+```
+
+Exchange tickets over any channel you already trust (chat, email, paper).
+A ticket is plain text: `ptl1:<node-id>?addr=<ip:port>&...&relay=<url>`.
+It is addressing information, not a password — holding it does not let
+anyone in — but check the node ID with its owner before pairing, because
+pairing is what grants trust.
+
+```sh
+# on moka                              # on kuro
+ptl pair 'ptl1:<kuro...>' --name kuro   ptl pair 'ptl1:<moka...>' --name moka
+ptl ask kuro "Review the iroh notes"
+                                        ptl sync --peer moka
+                                        ptl ack <task-id-prefix>
+ptl sync --peer kuro
+                                        ptl done <task-id-prefix>
+ptl sync --peer kuro
+ptl ls                                  ptl ls      # same task, same state
+```
+
+`sync` pulls only; each side pulls from the other. Both sides must be
+paired with each other: `serve` refuses a node it has not paired, and
+`sync` only dials peers it has paired.
+
+How the connection is made:
+
+- The ledger key is also the iroh key, so the iroh endpoint ID *is* the
+  node ID; the QUIC/TLS handshake proves the remote holds it. A ticket
+  carrying someone else's node ID fails the handshake.
+- iroh tries the direct addresses in the ticket and hole punching first.
+  If no direct path works, encrypted packets go through a relay. By
+  default these are iroh's public relays (n0); `--relay <url>` uses a
+  self-hosted `iroh-relay`, and `--relay off` disables relaying entirely
+  (then the peers need a direct path, e.g. same LAN, VPN/Tailscale, or a
+  forwarded UDP port). A relay sees only ciphertext and which node IDs
+  are talking, holds no ledger, and is not needed for the ledger to
+  work — so it is not a central server.
+- No address publishing: pkarr/DNS discovery is not enabled, and there
+  is no DHT. Addresses travel only inside tickets you hand out. If a
+  peer's address changes, get a fresh ticket and run `ptl pair` again.
+- `serve` listens on UDP port 41720 by default (`--bind` to change), so
+  tickets stay valid across restarts. Firewalls must allow it for direct
+  connections.
+- `PTL_RELAY` sets the `--relay` default. `--log iroh=debug` prints
+  transport diagnostics to stderr.
 
 ### Dogfooding: two nodes on one machine
 
@@ -134,6 +198,12 @@ $PTL --data-dir $B ls        # same task, same state
 nodes' `ls --json` agree. `cargo test` covers the same scenario plus
 rejection of unpaired, tampered, forked and replayed entries.
 
+`tests/net.rs` runs the iroh flow with two `ptl serve` processes on
+localhost (`--relay off`): ask -> sync -> ack -> sync -> done -> sync with
+matching `ls`, refusal of an unpaired node, and a forged ticket. In
+sandboxes that block UDP these tests print `SKIPPED` and pass; set
+`PTL_REQUIRE_UDP=1` to make that a failure.
+
 ### Layout
 
 - `src/identity.rs` — keys, signing, key-file permissions
@@ -142,8 +212,10 @@ rejection of unpaired, tampered, forked and replayed entries.
   triggers), peers, sync bookkeeping
 - `src/ledger.rs` — deterministic task view; `ask` / `ack` / `done`
 - `src/sync.rs` — transport-independent diff sync (`LogSource` trait);
-  `DirSource` reads another node's `ledger.db` read-only. A future iroh
-  transport implements `LogSource`.
+  `DirSource` reads another node's `ledger.db` read-only.
+- `src/net.rs` — iroh transport: `serve` (allowlist-gated server),
+  `IrohSource` (a `LogSource` over QUIC), tickets, relay modes. Uses
+  iroh 1.7.0, pinned exactly (`=1.7.0`).
 
 Entry format: `{ "body": "<signed JSON text>", "sig": "<hex>" }`. The
 body carries `schema_version, author, seq, prev_hash, kind, task_id,
