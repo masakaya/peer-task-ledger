@@ -64,6 +64,22 @@ state (CLI / MCP). The P2P sync is just the transport.
 4. Validation: a chained request (A -> B -> C) with one node taken
    offline mid-chain; after it returns, both sides' `ls` must agree.
 
+## Tech stack (MVP)
+
+- Language: Rust (single static binary; P2P, crypto, and MCP libraries
+  are all available)
+- Crypto: Ed25519 signatures, BLAKE3 hash chain; node ID = public key
+- Storage: SQLite (rusqlite), append-only tables plus a summary view
+- Sync: iroh (QUIC) diff sync by per-author sequence numbers; no CRDT
+- NAT traversal: iroh hole punching, relay as fallback. A relay only
+  forwards encrypted traffic, holds no ledger, can be self-hosted, and
+  can be disabled — it is not a central server.
+- Pairing: invite ticket (QR or short code) with mutual explicit approval
+- CLI: clap, with `--json` output
+- MCP: official Rust SDK (rmcp) over stdio
+- Distribution: cargo-dist (GitHub Releases binaries, Homebrew,
+  `cargo install`)
+
 ## Status
 
 Design phase. Not yet usable.
