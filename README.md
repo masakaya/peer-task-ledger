@@ -120,7 +120,8 @@ MCP, scopes, revocation, budgets and rate limits are not implemented yet.
 On each machine (the example uses `moka` and `kuro`):
 
 ```sh
-cargo install --path .          # or copy a built `ptl` binary
+./install.sh                    # builds with Cargo, installs to ~/.local/bin
+                                # (binary releases are planned)
 ptl init
 ptl serve                       # leave running; prints `ticket: ptl1:...`
 ```
