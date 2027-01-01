@@ -139,7 +139,10 @@ fn main() {
 }
 
 fn run(cli: Cli) -> Result<()> {
-    let dir = cli.data_dir.clone().unwrap_or_else(identity::default_data_dir);
+    let dir = cli
+        .data_dir
+        .clone()
+        .unwrap_or_else(identity::default_data_dir);
     let now = now_unix();
 
     if let Cmd::Init = cli.cmd {
@@ -181,7 +184,10 @@ fn run(cli: Cli) -> Result<()> {
                 bail!("cannot pair with this node itself");
             }
             if let Some(n) = &name {
-                if n.is_empty() || n.len() > 64 || n.chars().any(|c| c.is_control() || c.is_whitespace()) {
+                if n.is_empty()
+                    || n.len() > 64
+                    || n.chars().any(|c| c.is_control() || c.is_whitespace())
+                {
                     bail!("peer name must be 1-64 printable characters without spaces");
                 }
             }
@@ -199,7 +205,11 @@ fn run(cli: Cli) -> Result<()> {
                     "paired {}{}{}",
                     node_id,
                     name.map(|n| format!(" as {n}")).unwrap_or_default(),
-                    if ticket.is_some() { " (address saved)" } else { "" }
+                    if ticket.is_some() {
+                        " (address saved)"
+                    } else {
+                        ""
+                    }
                 );
             }
         }
@@ -221,18 +231,29 @@ fn run(cli: Cli) -> Result<()> {
                         "{}  {:<12}  {}",
                         p.node_id,
                         p.name.unwrap_or_default(),
-                        if p.ticket.is_some() { "addr saved" } else { "no addr" }
+                        if p.ticket.is_some() {
+                            "addr saved"
+                        } else {
+                            "no addr"
+                        }
                     );
                 }
             }
         }
         Cmd::Ticket => {
             let path = net::ticket_path(&dir);
-            let text = std::fs::read_to_string(&path)
-                .map_err(|_| anyhow::anyhow!("no ticket yet: run `ptl serve` once (it writes {})", path.display()))?;
+            let text = std::fs::read_to_string(&path).map_err(|_| {
+                anyhow::anyhow!(
+                    "no ticket yet: run `ptl serve` once (it writes {})",
+                    path.display()
+                )
+            })?;
             let t: Ticket = text.parse()?;
             if t.node_id != me {
-                bail!("{} belongs to another node; run `ptl serve` again", path.display());
+                bail!(
+                    "{} belongs to another node; run `ptl serve` again",
+                    path.display()
+                );
             }
             if cli.json {
                 println!("{}", json!({ "node_id": me, "ticket": t.to_string() }));
@@ -241,7 +262,8 @@ fn run(cli: Cli) -> Result<()> {
             }
         }
         Cmd::Serve { bind, relay } => {
-            let bind: std::net::SocketAddr = bind.parse().map_err(|e| anyhow::anyhow!("--bind: {e}"))?;
+            let bind: std::net::SocketAddr =
+                bind.parse().map_err(|e| anyhow::anyhow!("--bind: {e}"))?;
             let relay: Relay = relay.parse()?;
             drop(store);
             let json_out = cli.json;
@@ -271,7 +293,11 @@ fn run(cli: Cli) -> Result<()> {
             ))?;
         }
         Cmd::Ask { to, title, ttl } => {
-            let ttl = if ttl.is_empty() { DEFAULT_TTL_SECS } else { parse_duration(&ttl)? };
+            let ttl = if ttl.is_empty() {
+                DEFAULT_TTL_SECS
+            } else {
+                parse_duration(&ttl)?
+            };
             let t = ledger::ask(&mut store, &id, &to, &title, ttl, now)?;
             print_one(&store, &me, &t, cli.json, "recorded request")?;
         }
@@ -303,7 +329,11 @@ fn run(cli: Cli) -> Result<()> {
                 }
             }
         }
-        Cmd::Sync { peer, from_dir, relay } => {
+        Cmd::Sync {
+            peer,
+            from_dir,
+            relay,
+        } => {
             let r = if let Some(from_dir) = from_dir {
                 let from_dir = std::fs::canonicalize(&from_dir).unwrap_or(from_dir);
                 if std::fs::canonicalize(&dir).ok().as_ref() == Some(&from_dir) {
@@ -333,9 +363,17 @@ fn run(cli: Cli) -> Result<()> {
                 println!("{}", serde_json::to_string(&r)?);
             } else {
                 let names = names(&store, &me)?;
-                println!("synced from {}: {} new, {} duplicate", r.source, r.imported, r.duplicates);
+                println!(
+                    "synced from {}: {} new, {} duplicate",
+                    r.source, r.imported, r.duplicates
+                );
                 for a in &r.authors {
-                    println!("  {:<12} +{} (head {})", label(&names, &a.author), a.imported, a.head);
+                    println!(
+                        "  {:<12} +{} (head {})",
+                        label(&names, &a.author),
+                        a.imported,
+                        a.head
+                    );
                 }
                 for x in &r.rejected {
                     println!(
@@ -368,7 +406,10 @@ fn names(store: &Store, me: &str) -> Result<HashMap<String, String>> {
 }
 
 fn label(names: &HashMap<String, String>, id: &str) -> String {
-    names.get(id).cloned().unwrap_or_else(|| short_id(id).to_string())
+    names
+        .get(id)
+        .cloned()
+        .unwrap_or_else(|| short_id(id).to_string())
 }
 
 fn print_one(store: &Store, me: &str, t: &Task, json: bool, verb: &str) -> Result<()> {
@@ -387,7 +428,10 @@ fn print_table(store: &Store, me: &str, tasks: &[Task]) -> Result<()> {
         return Ok(());
     }
     let names = names(store, me)?;
-    println!("{:<12}  {:<19}  {:<12}  {:<12}  TITLE (untrusted peer text)", "TASK", "STATE", "FROM", "TO");
+    println!(
+        "{:<12}  {:<19}  {:<12}  {:<12}  TITLE (untrusted peer text)",
+        "TASK", "STATE", "FROM", "TO"
+    );
     for t in tasks {
         let state = if t.expired {
             format!("{} (expired)", t.state.as_str())

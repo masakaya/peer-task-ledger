@@ -17,7 +17,13 @@ impl TempDir {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .subsec_nanos();
-        let p = std::env::temp_dir().join(format!("ptl-test-{}-{}-{}-{}", std::process::id(), n, nanos, tag));
+        let p = std::env::temp_dir().join(format!(
+            "ptl-test-{}-{}-{}-{}",
+            std::process::id(),
+            n,
+            nanos,
+            tag
+        ));
         std::fs::create_dir_all(&p).unwrap();
         TempDir(p)
     }

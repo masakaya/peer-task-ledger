@@ -96,7 +96,8 @@ CREATE TABLE IF NOT EXISTS sync_log (
 impl Store {
     pub fn open(data_dir: &Path) -> Result<Self> {
         let path = data_dir.join(DB_FILE);
-        let conn = Connection::open(&path).with_context(|| format!("opening {}", path.display()))?;
+        let conn =
+            Connection::open(&path).with_context(|| format!("opening {}", path.display()))?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -149,7 +150,12 @@ impl Store {
     }
 
     /// Entries by `author` with seq > `after`, in order, at most `limit`.
-    pub fn entries_after(&self, author: &str, after: u64, limit: usize) -> Result<Vec<SignedEntry>> {
+    pub fn entries_after(
+        &self,
+        author: &str,
+        after: u64,
+        limit: usize,
+    ) -> Result<Vec<SignedEntry>> {
         let mut st = self.conn.prepare(
             "SELECT body, sig FROM entries WHERE author = ?1 AND seq > ?2 ORDER BY seq LIMIT ?3",
         )?;
@@ -258,9 +264,9 @@ impl Store {
     }
 
     pub fn peers(&self) -> Result<Vec<Peer>> {
-        let mut st = self
-            .conn
-            .prepare(&format!("SELECT {PEER_COLS} FROM peers ORDER BY added_at, node_id"))?;
+        let mut st = self.conn.prepare(&format!(
+            "SELECT {PEER_COLS} FROM peers ORDER BY added_at, node_id"
+        ))?;
         let rows = st.query_map([], peer_row)?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
@@ -268,7 +274,11 @@ impl Store {
     pub fn is_peer(&self, node_id: &str) -> Result<bool> {
         Ok(self
             .conn
-            .query_row("SELECT 1 FROM peers WHERE node_id = ?1", params![node_id], |_| Ok(()))
+            .query_row(
+                "SELECT 1 FROM peers WHERE node_id = ?1",
+                params![node_id],
+                |_| Ok(()),
+            )
             .optional()?
             .is_some())
     }
@@ -346,7 +356,10 @@ fn insert_checked(tx: &rusqlite::Transaction<'_>, v: &VerifiedEntry) -> Result<(
         None => (1, ZERO_HASH.to_string()),
     };
     if b.seq != expected_seq {
-        bail!("out-of-order entry: expected seq {expected_seq}, got {}", b.seq);
+        bail!(
+            "out-of-order entry: expected seq {expected_seq}, got {}",
+            b.seq
+        );
     }
     if b.prev_hash != expected_prev {
         bail!("hash chain broken at seq {}", b.seq);

@@ -85,7 +85,14 @@ pub fn materialize(entries: &[VerifiedEntry], now: u64) -> Vec<Task> {
 }
 
 /// Record a request from us to a paired peer.
-pub fn ask(store: &mut Store, id: &Identity, to: &str, title: &str, ttl_secs: u64, now: u64) -> Result<Task> {
+pub fn ask(
+    store: &mut Store,
+    id: &Identity,
+    to: &str,
+    title: &str,
+    ttl_secs: u64,
+    now: u64,
+) -> Result<Task> {
     let title = title.trim();
     if title.is_empty() {
         bail!("title must not be empty");
@@ -118,7 +125,13 @@ pub fn ask(store: &mut Store, id: &Identity, to: &str, title: &str, ttl_secs: u6
 }
 
 /// Record a state change. Only the task's assignee may do this.
-pub fn set_state(store: &mut Store, id: &Identity, task_ref: &str, new: State, now: u64) -> Result<Task> {
+pub fn set_state(
+    store: &mut Store,
+    id: &Identity,
+    task_ref: &str,
+    new: State,
+    now: u64,
+) -> Result<Task> {
     let t = find_task(store, task_ref, now)?;
     let me = id.node_id();
     if t.to != me {
@@ -130,7 +143,11 @@ pub fn set_state(store: &mut Store, id: &Identity, task_ref: &str, new: State, n
         );
     }
     if new <= t.state {
-        bail!("task is already `{}`; cannot move to `{}`", t.state.as_str(), new.as_str());
+        bail!(
+            "task is already `{}`; cannot move to `{}`",
+            t.state.as_str(),
+            new.as_str()
+        );
     }
     if new == State::Acked && t.expired {
         bail!("task expired; it can no longer be acknowledged");

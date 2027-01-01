@@ -57,8 +57,12 @@ fn cmd(dir: &Path) -> Command {
 fn ptl(dir: &Path, args: &[&str]) -> (bool, Value) {
     let out = cmd(dir).args(args).output().expect("run ptl");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    let v: Value = serde_json::from_str(stdout.trim())
-        .unwrap_or_else(|e| panic!("bad JSON from {args:?}: {e}: {stdout} / {}", String::from_utf8_lossy(&out.stderr)));
+    let v: Value = serde_json::from_str(stdout.trim()).unwrap_or_else(|e| {
+        panic!(
+            "bad JSON from {args:?}: {e}: {stdout} / {}",
+            String::from_utf8_lossy(&out.stderr)
+        )
+    });
     (out.status.success(), v)
 }
 
@@ -97,11 +101,17 @@ impl Server {
             let _ = BufReader::new(stdout).read_line(&mut line);
             let _ = tx.send(line);
         });
-        let line = rx.recv_timeout(Duration::from_secs(30)).expect("serve did not start");
-        let v: Value = serde_json::from_str(line.trim()).unwrap_or_else(|e| panic!("bad serve output {line:?}: {e}"));
+        let line = rx
+            .recv_timeout(Duration::from_secs(30))
+            .expect("serve did not start");
+        let v: Value = serde_json::from_str(line.trim())
+            .unwrap_or_else(|e| panic!("bad serve output {line:?}: {e}"));
         let ticket = v["ticket"].as_str().unwrap().to_string();
         assert!(ticket.starts_with("ptl1:"), "{ticket}");
-        assert!(ticket.contains("addr=127.0.0.1:"), "ticket has no loopback address: {ticket}");
+        assert!(
+            ticket.contains("addr=127.0.0.1:"),
+            "ticket has no loopback address: {ticket}"
+        );
         Server { child, ticket }
     }
 }
@@ -180,7 +190,10 @@ fn unpaired_node_is_refused_by_serve() {
     let err = v["error"].as_str().unwrap();
     assert!(err.contains("not on its allowlist"), "{err}");
     assert_eq!(tasks(&c).as_array().unwrap().len(), 0);
-    assert!(ok(&c, &["ls"])["last_synced_at"].is_null(), "a refused sync is not a sync");
+    assert!(
+        ok(&c, &["ls"])["last_synced_at"].is_null(),
+        "a refused sync is not a sync"
+    );
 
     // Once alice pairs carol, the running server accepts her (no restart).
     ok(&a, &["pair", &c_id, "--name", "carol"]);
@@ -221,8 +234,14 @@ fn sync_peer_without_saved_address_explains_what_to_do() {
     ok(&a, &["pair", &b_id, "--name", "bob"]);
     let (success, v) = ptl(&a, &["sync", "--peer", "bob", "--relay", "off"]);
     assert!(!success);
-    assert!(v["error"].as_str().unwrap().contains("ptl pair <ticket>"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("ptl pair <ticket>"),
+        "{v}"
+    );
     let (success, v) = ptl(&a, &["sync", "--peer", "nobody", "--relay", "off"]);
     assert!(!success);
-    assert!(v["error"].as_str().unwrap().contains("not a paired peer"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("not a paired peer"),
+        "{v}"
+    );
 }

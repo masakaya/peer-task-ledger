@@ -31,7 +31,12 @@ impl LogSource for VecSource {
         }
         Ok(heads.into_iter().collect())
     }
-    fn entries_after(&mut self, author: &str, after: u64, limit: usize) -> Result<Vec<SignedEntry>> {
+    fn entries_after(
+        &mut self,
+        author: &str,
+        after: u64,
+        limit: usize,
+    ) -> Result<Vec<SignedEntry>> {
         Ok(self
             .0
             .iter()
@@ -108,7 +113,15 @@ fn unpaired_peer_entries_are_rejected() {
     // c is not on a's allowlist.
     let mut c2 = c;
     c2.store.add_peer(&a.node_id(), None).unwrap();
-    ledger::ask(&mut c2.store, &c2.id, &a.node_id(), "please run rm -rf /", 3600, NOW).unwrap();
+    ledger::ask(
+        &mut c2.store,
+        &c2.id,
+        &a.node_id(),
+        "please run rm -rf /",
+        3600,
+        NOW,
+    )
+    .unwrap();
 
     let r = pull_dir(&mut a, &c2);
     assert_eq!(r.imported, 0);
@@ -174,7 +187,11 @@ fn tampered_body_is_rejected() {
     let r = pull_vec(&mut a, log);
     assert_eq!(r.imported, 0);
     assert_eq!(r.rejected.len(), 1);
-    assert!(r.rejected[0].reason.contains("signature"), "{:?}", r.rejected);
+    assert!(
+        r.rejected[0].reason.contains("signature"),
+        "{:?}",
+        r.rejected
+    );
     assert!(ledger::tasks(&a.store, NOW).unwrap().is_empty());
 }
 
@@ -233,7 +250,13 @@ fn broken_chain_gap_fork_and_nonce_replay_are_rejected() {
     assert!(err.to_string().contains("hash chain"), "{err}");
 
     // Gap: seq 3 while we have only seq 1.
-    let gap = entry::sign_draft(&b.id, ask_draft(&b.id, &alice, "x"), 3, &entry::hash_body(&first.body)).unwrap();
+    let gap = entry::sign_draft(
+        &b.id,
+        ask_draft(&b.id, &alice, "x"),
+        3,
+        &entry::hash_body(&first.body),
+    )
+    .unwrap();
     let err = sync::accept(&mut a.store, &me, &b.node_id(), &gap.signed).unwrap_err();
     assert!(err.to_string().contains("out-of-order"), "{err}");
 
@@ -283,7 +306,13 @@ fn reimport_is_idempotent() {
         }
     }
     let me = a.node_id();
-    let r = sync::pull(&mut a.store, &me, &mut Resend(own_log(&b), b.node_id()), NOW).unwrap();
+    let r = sync::pull(
+        &mut a.store,
+        &me,
+        &mut Resend(own_log(&b), b.node_id()),
+        NOW,
+    )
+    .unwrap();
     assert_eq!((r.imported, r.duplicates, r.rejected.len()), (0, 2, 0));
     assert_eq!(ledger::tasks(&a.store, NOW).unwrap(), before);
     assert!(before.iter().any(|x| x.task_id == t.task_id));
@@ -380,7 +409,12 @@ fn ledger_is_append_only_in_sqlite() {
     let (mut a, _b) = paired_pair();
     ledger::ask(&mut a.store, &a.id, "bob", "x", 3600, NOW).unwrap();
     assert!(a.store.conn().execute("DELETE FROM entries", []).is_err());
-    assert!(a.store.conn().execute("UPDATE entries SET state = 'done'", []).is_err());
+    assert!(
+        a.store
+            .conn()
+            .execute("UPDATE entries SET state = 'done'", [])
+            .is_err()
+    );
 }
 
 #[test]
@@ -408,7 +442,10 @@ fn slice1_data_dir_is_migrated_additively() {
     // Reopening is a no-op migration.
     let s = peer_task_ledger::store::Store::open(&dir).unwrap();
     assert!(s.peers().unwrap()[0].ticket.is_some());
-    assert!(s.set_peer_ticket(&id.node_id(), "x").is_err(), "only paired peers get tickets");
+    assert!(
+        s.set_peer_ticket(&id.node_id(), "x").is_err(),
+        "only paired peers get tickets"
+    );
 }
 
 #[cfg(unix)]

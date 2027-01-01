@@ -24,7 +24,8 @@ pub trait LogSource {
     /// `(author, highest seq held)` for each author the source holds.
     fn heads(&mut self) -> Result<Vec<(String, u64)>>;
     /// Up to `limit` entries by `author` with seq > `after`, in seq order.
-    fn entries_after(&mut self, author: &str, after: u64, limit: usize) -> Result<Vec<SignedEntry>>;
+    fn entries_after(&mut self, author: &str, after: u64, limit: usize)
+    -> Result<Vec<SignedEntry>>;
 }
 
 /// Reads another node's `ledger.db` read-only. The peer's key file is never
@@ -50,7 +51,12 @@ impl LogSource for DirSource {
     fn heads(&mut self) -> Result<Vec<(String, u64)>> {
         self.store.heads()
     }
-    fn entries_after(&mut self, author: &str, after: u64, limit: usize) -> Result<Vec<SignedEntry>> {
+    fn entries_after(
+        &mut self,
+        author: &str,
+        after: u64,
+        limit: usize,
+    ) -> Result<Vec<SignedEntry>> {
         self.store.entries_after(author, after, limit)
     }
 }
@@ -86,7 +92,12 @@ pub struct Rejection {
 /// Entries are accepted only from our own node ID and paired peers. For
 /// each author, import stops at the first invalid entry, because nothing
 /// after a broken link can be verified.
-pub fn pull(local: &mut Store, me: &str, source: &mut dyn LogSource, now: u64) -> Result<SyncReport> {
+pub fn pull(
+    local: &mut Store,
+    me: &str,
+    source: &mut dyn LogSource,
+    now: u64,
+) -> Result<SyncReport> {
     let mut report = SyncReport {
         source: source.label(),
         ..Default::default()
@@ -138,7 +149,12 @@ pub fn pull(local: &mut Store, me: &str, source: &mut dyn LogSource, now: u64) -
 }
 
 /// Offer one entry from the source for `expected_author`'s log.
-pub fn accept(local: &mut Store, me: &str, expected_author: &str, signed: &SignedEntry) -> Result<Ingest> {
+pub fn accept(
+    local: &mut Store,
+    me: &str,
+    expected_author: &str,
+    signed: &SignedEntry,
+) -> Result<Ingest> {
     let v = entry::verify_entry(signed)?;
     if v.body.author != expected_author {
         anyhow::bail!("source sent an entry by a different author");

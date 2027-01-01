@@ -28,7 +28,9 @@ use crate::store::Store;
 use crate::sync::{BATCH, LogSource};
 use anyhow::{Context, Result, anyhow, bail};
 use iroh::endpoint::{Connection, VarInt, presets};
-use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr};
+use iroh::{
+    Endpoint, EndpointAddr, PublicKey, RelayMap, RelayMode, RelayUrl, SecretKey, TransportAddr,
+};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::net::SocketAddr;
@@ -72,10 +74,9 @@ impl FromStr for Relay {
         match s {
             "default" => Ok(Relay::Default),
             "off" | "disabled" | "none" => Ok(Relay::Disabled),
-            url => Ok(Relay::Custom(
-                url.parse()
-                    .map_err(|e| anyhow!("--relay must be `default`, `off` or a relay URL: {e}"))?,
-            )),
+            url => Ok(Relay::Custom(url.parse().map_err(|e| {
+                anyhow!("--relay must be `default`, `off` or a relay URL: {e}")
+            })?)),
         }
     }
 }
@@ -156,13 +157,19 @@ impl FromStr for Ticket {
                     if t.addrs.len() >= MAX_TICKET_ADDRS {
                         bail!("ticket has too many addresses");
                     }
-                    t.addrs.push(v.parse().with_context(|| format!("bad address in ticket: {v}"))?);
+                    t.addrs.push(
+                        v.parse()
+                            .with_context(|| format!("bad address in ticket: {v}"))?,
+                    );
                 }
                 Some(("relay", v)) => {
                     if t.relay.is_some() {
                         bail!("ticket has more than one relay");
                     }
-                    t.relay = Some(v.parse().map_err(|e| anyhow!("bad relay URL in ticket: {e}"))?);
+                    t.relay = Some(
+                        v.parse()
+                            .map_err(|e| anyhow!("bad relay URL in ticket: {e}"))?,
+                    );
                 }
                 // Unknown keys from newer versions are ignored, not fatal.
                 Some(_) => {}
@@ -180,7 +187,8 @@ impl Ticket {
 
     fn endpoint_addr(&self) -> Result<EndpointAddr> {
         let id = endpoint_id(&self.node_id)?;
-        let mut addrs: Vec<TransportAddr> = self.addrs.iter().copied().map(TransportAddr::Ip).collect();
+        let mut addrs: Vec<TransportAddr> =
+            self.addrs.iter().copied().map(TransportAddr::Ip).collect();
         if let Some(r) = &self.relay {
             addrs.push(TransportAddr::Relay(r.clone()));
         }
@@ -199,7 +207,12 @@ pub fn ticket_path(data_dir: &Path) -> PathBuf {
 
 // ---- endpoint -------------------------------------------------------------
 
-async fn bind_endpoint(id: &Identity, relay: &Relay, bind: Option<SocketAddr>, serve: bool) -> Result<Endpoint> {
+async fn bind_endpoint(
+    id: &Identity,
+    relay: &Relay,
+    bind: Option<SocketAddr>,
+    serve: bool,
+) -> Result<Endpoint> {
     // `Minimal`: crypto provider only. No pkarr/DNS address publishing, so
     // nothing about this node is announced publicly.
     let mut b = Endpoint::builder(presets::Minimal)
@@ -209,16 +222,24 @@ async fn bind_endpoint(id: &Identity, relay: &Relay, bind: Option<SocketAddr>, s
         b = b.alpns(vec![ALPN.to_vec()]);
     }
     if let Some(addr) = bind {
-        b = b.clear_ip_transports().bind_addr(addr).map_err(|e| anyhow!("bad bind address: {e}"))?;
+        b = b
+            .clear_ip_transports()
+            .bind_addr(addr)
+            .map_err(|e| anyhow!("bad bind address: {e}"))?;
         if addr.ip().is_unspecified() && addr.is_ipv4() {
             // Also listen on IPv6 at the same port when available.
             let v6 = SocketAddr::new(std::net::Ipv6Addr::UNSPECIFIED.into(), addr.port());
             b = b
-                .bind_addr_with_opts(v6, iroh::endpoint::BindOpts::default().set_is_required(false))
+                .bind_addr_with_opts(
+                    v6,
+                    iroh::endpoint::BindOpts::default().set_is_required(false),
+                )
                 .map_err(|e| anyhow!("bad bind address: {e}"))?;
         }
     }
-    b.bind().await.map_err(|e| anyhow!("binding iroh endpoint: {e}"))
+    b.bind()
+        .await
+        .map_err(|e| anyhow!("binding iroh endpoint: {e}"))
 }
 
 /// Build this node's ticket from the endpoint's current addresses.
@@ -258,7 +279,11 @@ async fn current_ticket(ep: &Endpoint, me: &str, relay: &Relay) -> Ticket {
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Request {
     Heads,
-    EntriesAfter { author: String, after: u64, limit: usize },
+    EntriesAfter {
+        author: String,
+        after: u64,
+        limit: usize,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -352,7 +377,10 @@ pub async fn serve(
             }
             on_event(ServeEvent::Accepted { peer: peer.clone() });
             if let Err(e) = serve_connection(&conn, &dir, &me).await {
-                on_event(ServeEvent::Error(format!("{}: {e:#}", crate::util::short_id(&peer))));
+                on_event(ServeEvent::Error(format!(
+                    "{}: {e:#}",
+                    crate::util::short_id(&peer)
+                )));
             }
         });
     }
@@ -367,10 +395,11 @@ fn write_ticket(data_dir: &Path, t: &Ticket) -> Result<()> {
 
 async fn serve_connection(conn: &Connection, dir: &Arc<PathBuf>, me: &Arc<String>) -> Result<()> {
     for _ in 0..MAX_REQUESTS_PER_CONNECTION {
-        let (mut send, mut recv) = match tokio::time::timeout(IDLE_STREAM_TIMEOUT, conn.accept_bi()).await {
-            Ok(Ok(s)) => s,
-            Ok(Err(_)) | Err(_) => return Ok(()), // closed or idle
-        };
+        let (mut send, mut recv) =
+            match tokio::time::timeout(IDLE_STREAM_TIMEOUT, conn.accept_bi()).await {
+                Ok(Ok(s)) => s,
+                Ok(Err(_)) | Err(_) => return Ok(()), // closed or idle
+            };
         let req = tokio::time::timeout(REQUEST_TIMEOUT, recv.read_to_end(MAX_REQUEST_BYTES))
             .await
             .context("request timed out")?
@@ -405,13 +434,20 @@ fn handle(dir: &Path, me: &str, raw: &[u8]) -> Response {
         // Only our own log is offered (see module docs).
         Request::Heads => match store.head(me) {
             Ok(h) => Response {
-                heads: Some(h.map(|(seq, _)| vec![(me.to_string(), seq)]).unwrap_or_default()),
+                heads: Some(
+                    h.map(|(seq, _)| vec![(me.to_string(), seq)])
+                        .unwrap_or_default(),
+                ),
                 entries: None,
                 error: None,
             },
             Err(e) => fail(format!("{e:#}")),
         },
-        Request::EntriesAfter { author, after, limit } => {
+        Request::EntriesAfter {
+            author,
+            after,
+            limit,
+        } => {
             if author != me {
                 return Response {
                     heads: None,
@@ -467,7 +503,12 @@ impl IrohSource {
             let conn = tokio::time::timeout(CONNECT_TIMEOUT, ep.connect(addr, ALPN))
                 .await
                 .context("connection timed out")?
-                .map_err(|e| anyhow!("connecting to {}: {e}", crate::util::short_id(&ticket.node_id)))?;
+                .map_err(|e| {
+                    anyhow!(
+                        "connecting to {}: {e}",
+                        crate::util::short_id(&ticket.node_id)
+                    )
+                })?;
             Ok::<_, anyhow::Error>((ep, conn))
         })?;
         Ok(Self {
@@ -498,7 +539,9 @@ impl IrohSource {
 
     /// Turn "connection closed with code 403" into an actionable message.
     fn explain(&self, e: anyhow::Error) -> anyhow::Error {
-        if let Some(iroh::endpoint::ConnectionError::ApplicationClosed(c)) = self.conn.close_reason() {
+        if let Some(iroh::endpoint::ConnectionError::ApplicationClosed(c)) =
+            self.conn.close_reason()
+        {
             if c.error_code == VarInt::from_u32(CLOSE_NOT_PAIRED) {
                 return anyhow!(
                     "peer {} refused the connection: this node is not on its allowlist (ask them to `ptl pair` your node ID)",
@@ -522,7 +565,12 @@ impl LogSource for IrohSource {
     fn heads(&mut self) -> Result<Vec<(String, u64)>> {
         Ok(self.call(&Request::Heads)?.heads.unwrap_or_default())
     }
-    fn entries_after(&mut self, author: &str, after: u64, limit: usize) -> Result<Vec<SignedEntry>> {
+    fn entries_after(
+        &mut self,
+        author: &str,
+        after: u64,
+        limit: usize,
+    ) -> Result<Vec<SignedEntry>> {
         let r = self.call(&Request::EntriesAfter {
             author: author.to_string(),
             after,
@@ -545,7 +593,10 @@ mod tests {
         let ID = owned.as_str();
         let t = Ticket {
             node_id: ID.into(),
-            addrs: vec!["192.168.1.5:41720".parse().unwrap(), "[::1]:41720".parse().unwrap()],
+            addrs: vec![
+                "192.168.1.5:41720".parse().unwrap(),
+                "[::1]:41720".parse().unwrap(),
+            ],
             relay: Some("https://relay.example.org".parse().unwrap()),
         };
         let s = t.to_string();
@@ -556,9 +607,21 @@ mod tests {
         // Unknown keys are ignored (forward compatibility).
         assert!(format!("ptl1:{ID}?future=1").parse::<Ticket>().is_ok());
         assert!("ptl1:nothex".parse::<Ticket>().is_err());
-        assert!(format!("ptl1:{ID}?addr=notanaddr").parse::<Ticket>().is_err());
-        assert!(format!("ptl1:{}", ID.to_uppercase()).parse::<Ticket>().is_err());
-        assert!(format!("ptl1:{ID}?{}", "addr=1.2.3.4:5&".repeat(20)).parse::<Ticket>().is_err());
+        assert!(
+            format!("ptl1:{ID}?addr=notanaddr")
+                .parse::<Ticket>()
+                .is_err()
+        );
+        assert!(
+            format!("ptl1:{}", ID.to_uppercase())
+                .parse::<Ticket>()
+                .is_err()
+        );
+        assert!(
+            format!("ptl1:{ID}?{}", "addr=1.2.3.4:5&".repeat(20))
+                .parse::<Ticket>()
+                .is_err()
+        );
         assert!(ID.parse::<Ticket>().is_err());
     }
 
@@ -575,7 +638,12 @@ mod tests {
         fn heads(&mut self) -> Result<Vec<(String, u64)>> {
             Ok(self.call(&Request::Heads)?.heads.unwrap_or_default())
         }
-        fn entries_after(&mut self, author: &str, after: u64, limit: usize) -> Result<Vec<SignedEntry>> {
+        fn entries_after(
+            &mut self,
+            author: &str,
+            after: u64,
+            limit: usize,
+        ) -> Result<Vec<SignedEntry>> {
             let req = Request::EntriesAfter {
                 author: author.into(),
                 after,
@@ -615,12 +683,21 @@ mod tests {
 
         // carol asks alice; alice imports carol's log, then asks bob twice.
         crate::ledger::ask(&mut sc, &ic, "alice", "from carol", 3600, 1_000).unwrap();
-        crate::sync::pull(&mut sa, &a, &mut crate::sync::DirSource::open(&dc).unwrap(), 1_000).unwrap();
+        crate::sync::pull(
+            &mut sa,
+            &a,
+            &mut crate::sync::DirSource::open(&dc).unwrap(),
+            1_000,
+        )
+        .unwrap();
         let t = crate::ledger::ask(&mut sa, &ia, "bob", "one", 3600, 1_000).unwrap();
         crate::ledger::ask(&mut sa, &ia, "bob", "two", 3600, 1_000).unwrap();
 
         // Heads advertise only alice's own log, not carol's.
-        let w = Wire { dir: &da, me: a.clone() };
+        let w = Wire {
+            dir: &da,
+            me: a.clone(),
+        };
         let heads = w.call(&Request::Heads).unwrap().heads.unwrap();
         assert_eq!(heads, vec![(a.clone(), 2)]);
         // Asking for a third party's log yields nothing.
@@ -643,10 +720,18 @@ mod tests {
         assert_eq!(r.entries.unwrap().len(), 1);
         // Garbage requests get an error, which the client surfaces.
         let resp = serde_json::to_vec(&handle(&da, &a, b"{\"op\":\"rm -rf\"}")).unwrap();
-        assert!(decode_response(&resp).unwrap_err().to_string().contains("bad request"));
+        assert!(
+            decode_response(&resp)
+                .unwrap_err()
+                .to_string()
+                .contains("bad request")
+        );
 
         // bob pulls through the wire: alice's two asks, nothing of carol's.
-        let mut w = Wire { dir: &da, me: a.clone() };
+        let mut w = Wire {
+            dir: &da,
+            me: a.clone(),
+        };
         let rep = crate::sync::pull(&mut sb, &b, &mut w, 1_001).unwrap();
         assert_eq!((rep.imported, rep.rejected.len()), (2, 0));
         assert_eq!(sb.head(&c).unwrap(), None);
@@ -663,7 +748,10 @@ mod tests {
     fn relay_option_parses() {
         assert_eq!("default".parse::<Relay>().unwrap(), Relay::Default);
         assert_eq!("off".parse::<Relay>().unwrap(), Relay::Disabled);
-        assert!(matches!("https://r.example.org".parse::<Relay>().unwrap(), Relay::Custom(_)));
+        assert!(matches!(
+            "https://r.example.org".parse::<Relay>().unwrap(),
+            Relay::Custom(_)
+        ));
         assert!("not a url".parse::<Relay>().is_err());
     }
 }

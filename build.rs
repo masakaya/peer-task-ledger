@@ -19,14 +19,22 @@ fn main() {
     println!("cargo:rerun-if-env-changed=GIT_DIR");
 
     let manifest_dir = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").expect("set by cargo"));
-    let (full, dirty) = match std::env::var("PTL_BUILD_COMMIT").ok().map(|s| clean(&s)).filter(|s| !s.is_empty()) {
+    let (full, dirty) = match std::env::var("PTL_BUILD_COMMIT")
+        .ok()
+        .map(|s| clean(&s))
+        .filter(|s| !s.is_empty())
+    {
         Some(c) => (c, false),
         None => match git_commit(&manifest_dir) {
             Some((c, dirty)) => (c, dirty),
             None => ("unknown".to_string(), false),
         },
     };
-    let short: String = if full == "unknown" { full.clone() } else { full.chars().take(12).collect() };
+    let short: String = if full == "unknown" {
+        full.clone()
+    } else {
+        full.chars().take(12).collect()
+    };
     let suffix = if dirty { "-dirty" } else { "" };
     let version = std::env::var("CARGO_PKG_VERSION").expect("set by cargo");
     let target = std::env::var("TARGET").unwrap_or_default();
@@ -43,11 +51,20 @@ fn main() {
 /// Keep only characters that are safe in a version string and in
 /// `cargo:rustc-env` (no newlines).
 fn clean(s: &str) -> String {
-    s.trim().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.').take(64).collect()
+    s.trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '.')
+        .take(64)
+        .collect()
 }
 
 fn git(dir: &Path, args: &[&str]) -> Option<String> {
-    let out = Command::new("git").arg("-C").arg(dir).args(args).output().ok()?;
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(args)
+        .output()
+        .ok()?;
     if !out.status.success() {
         return None;
     }
@@ -69,7 +86,8 @@ fn git_commit(dir: &Path) -> Option<(String, bool)> {
             watch(&git_dir.join(r));
         }
     }
-    let dirty = git(dir, &["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
+    let dirty =
+        git(dir, &["status", "--porcelain", "--untracked-files=no"]).is_some_and(|s| !s.is_empty());
     Some((full, dirty))
 }
 

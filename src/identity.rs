@@ -53,7 +53,10 @@ impl Identity {
         create_private_dir(data_dir)?;
         let path = data_dir.join(KEY_FILE);
         if path.exists() {
-            bail!("{} already exists; refusing to overwrite an identity", path.display());
+            bail!(
+                "{} already exists; refusing to overwrite an identity",
+                path.display()
+            );
         }
         let id = Self::generate()?;
         let mut f = open_owner_only_new(&path)?;
@@ -71,7 +74,8 @@ impl Identity {
             );
         }
         check_owner_only(&path)?;
-        let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
         let seed: [u8; 32] = hex_decode(&text).context("corrupt key file")?;
         Ok(Self {
             key: SigningKey::from_bytes(&seed),
@@ -89,7 +93,8 @@ fn signing_message(body: &[u8]) -> Vec<u8> {
 /// Parse a node ID (64 lowercase hex chars) into a verifying key.
 pub fn parse_node_id(id: &str) -> Result<VerifyingKey> {
     let bytes: [u8; 32] = hex_decode(id).context("node ID must be 64 hex characters")?;
-    VerifyingKey::from_bytes(&bytes).map_err(|_| anyhow::anyhow!("node ID is not a valid Ed25519 public key"))
+    VerifyingKey::from_bytes(&bytes)
+        .map_err(|_| anyhow::anyhow!("node ID is not a valid Ed25519 public key"))
 }
 
 pub fn verify(node_id: &str, body: &[u8], sig_hex: &str) -> Result<()> {
@@ -141,7 +146,10 @@ fn open_owner_only_new(path: &Path) -> Result<fs::File> {
 
 #[cfg(not(unix))]
 fn open_owner_only_new(path: &Path) -> Result<fs::File> {
-    Ok(fs::OpenOptions::new().write(true).create_new(true).open(path)?)
+    Ok(fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?)
 }
 
 #[cfg(unix)]

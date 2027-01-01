@@ -60,7 +60,10 @@ fn two_nodes_ask_ack_done_converge() {
     // Only the assignee may change state.
     let (success, v) = ptl(&a, &["ack", &task_id]);
     assert!(!success);
-    assert!(v["error"].as_str().unwrap().contains("only the assignee"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("only the assignee"),
+        "{v}"
+    );
 
     // ack (by prefix) -> sync back.
     let short = &task_id[..8];
@@ -91,8 +94,20 @@ fn two_nodes_ask_ack_done_converge() {
     assert_eq!(tasks(&a), tasks(&b));
 
     // to-me / from-me filters.
-    assert_eq!(ok(&b, &["ls", "--to-me"])["tasks"].as_array().unwrap().len(), 1);
-    assert_eq!(ok(&b, &["ls", "--from-me"])["tasks"].as_array().unwrap().len(), 0);
+    assert_eq!(
+        ok(&b, &["ls", "--to-me"])["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    assert_eq!(
+        ok(&b, &["ls", "--from-me"])["tasks"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
     assert!(ok(&a, &["ls"])["last_synced_at"].is_u64());
 }
 
@@ -105,11 +120,17 @@ fn ask_requires_paired_peer_and_init_does_not_overwrite() {
     assert!(!success, "init must not overwrite an existing identity");
     let (success, v) = ptl(&a, &["ask", "nobody", "hi"]);
     assert!(!success);
-    assert!(v["error"].as_str().unwrap().contains("not a paired peer"), "{v}");
+    assert!(
+        v["error"].as_str().unwrap().contains("not a paired peer"),
+        "{v}"
+    );
 }
 
 fn ptl_stdout(args: &[&str]) -> String {
-    let out = Command::new(env!("CARGO_BIN_EXE_ptl")).args(args).output().expect("run ptl");
+    let out = Command::new(env!("CARGO_BIN_EXE_ptl"))
+        .args(args)
+        .output()
+        .expect("run ptl");
     assert!(out.status.success(), "ptl {args:?} failed");
     String::from_utf8(out.stdout).expect("utf-8")
 }
@@ -130,14 +151,24 @@ fn version_shows_package_version_and_commit() {
     let short: String = hash.chars().take(12).collect();
 
     // -V: one line, "ptl <version> (<short-commit>)".
-    assert_eq!(ptl_stdout(&["-V"]).trim_end(), format!("ptl {version} ({short}{dirty})"));
+    assert_eq!(
+        ptl_stdout(&["-V"]).trim_end(),
+        format!("ptl {version} ({short}{dirty})")
+    );
 
     // --version: same first line, then the full commit and target triple.
     let long = ptl_stdout(&["--version"]);
     let lines: Vec<&str> = long.lines().collect();
-    assert_eq!(lines[0], format!("ptl {version} ({short}{dirty})"), "{long}");
+    assert_eq!(
+        lines[0],
+        format!("ptl {version} ({short}{dirty})"),
+        "{long}"
+    );
     assert_eq!(lines[1], format!("commit: {commit}"), "{long}");
-    assert!(lines[2].starts_with("target: ") && lines[2].len() > "target: ".len(), "{long}");
+    assert!(
+        lines[2].starts_with("target: ") && lines[2].len() > "target: ".len(),
+        "{long}"
+    );
 
     // When built from a git checkout (and not overridden), the hash is HEAD.
     if option_env!("PTL_BUILD_COMMIT").is_none() {

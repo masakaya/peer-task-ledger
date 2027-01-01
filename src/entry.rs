@@ -153,14 +153,19 @@ pub fn sign_draft(id: &Identity, draft: Draft, seq: u64, prev_hash: &str) -> Res
 /// knows the author's current head.
 pub fn verify_entry(signed: &SignedEntry) -> Result<VerifiedEntry> {
     if signed.body.len() > MAX_BODY_BYTES {
-        bail!("entry body is {} bytes (max {})", signed.body.len(), MAX_BODY_BYTES);
+        bail!(
+            "entry body is {} bytes (max {})",
+            signed.body.len(),
+            MAX_BODY_BYTES
+        );
     }
     if !is_lower_hex(&signed.sig, 128) {
         bail!("malformed signature");
     }
     // Peek at the schema version first so we give a clear error for future
     // versions instead of a confusing field error.
-    let raw: serde_json::Value = serde_json::from_str(&signed.body).context("entry body is not JSON")?;
+    let raw: serde_json::Value =
+        serde_json::from_str(&signed.body).context("entry body is not JSON")?;
     match raw.get("schema_version").and_then(|v| v.as_u64()) {
         Some(v) if v == SCHEMA_VERSION as u64 => {}
         Some(v) => bail!("unsupported schema_version {v}"),
@@ -187,7 +192,10 @@ fn check_schema(b: &Body) -> Result<()> {
         bail!("seq must start at 1");
     }
     // Stored as SQLite INTEGER (i64).
-    if [b.seq, b.created_at, b.expires_at].iter().any(|&n| n > i64::MAX as u64) {
+    if [b.seq, b.created_at, b.expires_at]
+        .iter()
+        .any(|&n| n > i64::MAX as u64)
+    {
         bail!("numeric field out of range");
     }
     if !is_lower_hex(&b.prev_hash, 64) {
